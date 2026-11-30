@@ -39,17 +39,13 @@ internal static class Cards
             data["art"] = now.ArtUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? now.ArtUrl : "";
             data["playing"] = now.Playing;
             data["saved"] = now.Saved == true;
-            if (size != WidgetSize.Small && now.DurationMs > 0)
-            {
-                // The small widget has no room for the clock, so it redraws only on a change.
-                data["elapsed"] = Clock(Math.Min(now.PositionMs, now.DurationMs));
-                data["duration"] = Clock(now.DurationMs);
-            }
+            // No running clock: every update redraws the whole card, cover
+            // included, so the data changes only when the song, its state or
+            // its heart does.
         }
         return data.ToJsonString();
     }
 
-    private static string Clock(uint ms) => $"{ms / 60000}:{ms % 60000 / 1000:00}";
 
     /// <summary>An image from the package's Assets folder as a data URI.</summary>
     private static string Png(string name)
@@ -95,6 +91,14 @@ internal static class Cards
             }
             """;
     }
+
+    /// <summary>
+    /// Takes up the height the board leaves over and puts the controls at its
+    /// foot, so a widget has no empty band under its buttons.
+    /// </summary>
+    private static string Bottom(string element) => $$"""
+        { "type": "Container", "height": "stretch", "verticalContentAlignment": "Bottom", "items": [ {{element}} ] }
+        """;
 
     /// <summary>Spotifast closed, or open with nothing playing.</summary>
     private static string Idle(string imageSize, bool compact = false) => compact
@@ -144,7 +148,7 @@ internal static class Cards
           "columns": [
             { "type": "Column", "width": "auto", "$when": "${art != ''}", "verticalContentAlignment": "Center",
               "selectAction": { "type": "Action.Execute", "verb": "show" },
-              "items": [ { "type": "Image", "url": "${art}", "width": "64px", "height": "64px", "altText": "${album}" } ] },
+              "items": [ { "type": "Image", "url": "${art}", "width": "80px", "height": "80px", "altText": "${album}" } ] },
             { "type": "Column", "width": "stretch", "verticalContentAlignment": "Center",
               "selectAction": { "type": "Action.Execute", "verb": "show" },
               "items": [
@@ -160,24 +164,22 @@ internal static class Cards
     private static readonly string Medium = Card($$"""
         {{Idle("Medium")}},
         {
-          "type": "Container", "$when": "${hasTrack}",
+          "type": "Container", "$when": "${hasTrack}", "height": "stretch",
           "items": [
             {
               "type": "ColumnSet", "selectAction": { "type": "Action.Execute", "verb": "show" },
               "columns": [
                 { "type": "Column", "width": "auto", "$when": "${art != ''}",
-                  "items": [ { "type": "Image", "url": "${art}", "width": "120px", "height": "120px", "altText": "${album}" } ] },
+                  "items": [ { "type": "Image", "url": "${art}", "width": "150px", "height": "150px", "altText": "${album}" } ] },
                 { "type": "Column", "width": "stretch", "verticalContentAlignment": "Center",
                   "items": [
                     { "type": "TextBlock", "text": "${title}", "weight": "Bolder", "size": "Medium", "wrap": true, "maxLines": 2 },
                     { "type": "TextBlock", "text": "${artists}", "isSubtle": true, "maxLines": 1, "spacing": "Small" },
-                    { "type": "TextBlock", "text": "${album}", "isSubtle": true, "size": "Small", "maxLines": 1, "spacing": "None" },
-                    { "type": "TextBlock", "$when": "${exists(duration)}", "text": "${elapsed} / ${duration}",
-                      "isSubtle": true, "size": "Small", "spacing": "Small" }
+                    { "type": "TextBlock", "text": "${album}", "isSubtle": true, "size": "Small", "maxLines": 1, "spacing": "None" }
                   ] }
               ]
             },
-            {{Controls(26, like: true)}}
+            {{Bottom(Controls(30, like: true))}}
           ]
         }
         """);
@@ -185,12 +187,12 @@ internal static class Cards
     private static readonly string Large = Card($$"""
         {{Idle("Large")}},
         {
-          "type": "Container", "$when": "${hasTrack}",
+          "type": "Container", "$when": "${hasTrack}", "height": "stretch",
           "items": [
             {
               "type": "Container", "selectAction": { "type": "Action.Execute", "verb": "show" },
               "items": [
-                { "type": "Image", "$when": "${art != ''}", "url": "${art}", "width": "220px", "height": "220px",
+                { "type": "Image", "$when": "${art != ''}", "url": "${art}", "width": "260px", "height": "260px",
                   "horizontalAlignment": "Center", "altText": "${album}" },
                 { "type": "TextBlock", "text": "${title}", "weight": "Bolder", "size": "Large", "wrap": true, "maxLines": 2,
                   "horizontalAlignment": "Center", "spacing": "Medium" },
@@ -198,9 +200,7 @@ internal static class Cards
                 { "type": "TextBlock", "text": "${album}", "isSubtle": true, "size": "Small", "maxLines": 1, "horizontalAlignment": "Center", "spacing": "None" }
               ]
             },
-            { "type": "TextBlock", "$when": "${exists(duration)}", "text": "${elapsed} / ${duration}",
-              "size": "Small", "isSubtle": true, "horizontalAlignment": "Center", "spacing": "Small" },
-            {{Controls(30, like: true)}}
+            {{Bottom(Controls(32, like: true))}}
           ]
         }
         """);
