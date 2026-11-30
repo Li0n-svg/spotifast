@@ -37,8 +37,8 @@ internal sealed class WidgetProvider : IWidgetProvider, IDisposable
     {
         timer = new Timer(_ => Refresh(), null, Timeout.Infinite, Timeout.Infinite);
         // Widgets pinned before this process started: the board does not
-        // create them again.
-        foreach (WidgetInfo info in WidgetManager.GetDefault().GetWidgetInfos())
+        // create them again. The list is null, not empty, when there are none.
+        foreach (WidgetInfo info in WidgetManager.GetDefault().GetWidgetInfos() ?? [])
         {
             widgets[info.WidgetContext.Id] = new Widget(info.WidgetContext.Size)
             {
