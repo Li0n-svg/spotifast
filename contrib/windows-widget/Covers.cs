@@ -54,7 +54,7 @@ internal static class Covers
             {
                 bytes = Shrink(bytes);
             }
-            catch (Exception e) when (e is System.Runtime.InteropServices.COMException or ArgumentException)
+            catch (Exception)
             {
                 // Not an image Windows can scale: send it as it came.
             }

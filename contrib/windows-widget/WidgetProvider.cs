@@ -153,7 +153,15 @@ internal sealed class WidgetProvider : IWidgetProvider, IDisposable
         // A tick and a button press may land together; one read serves both.
         lock (refreshing)
         {
-            RefreshLocked();
+            try
+            {
+                RefreshLocked();
+            }
+            catch (Exception)
+            {
+                // The timer runs this; an exception escaping it would end the
+                // process and blank every widget. The next tick tries again.
+            }
         }
     }
 
