@@ -22,8 +22,11 @@ internal static class Cards
         _ => Medium,
     };
 
-    /// <summary>The card's data for one widget, or the "not running" state when <paramref name="now"/> is null.</summary>
-    public static string Data(bool running, NowPlaying? now, WidgetSize size)
+    /// <summary>
+    /// The card's data, or the "not running" state when <paramref name="now"/>
+    /// is null. <paramref name="art"/> is the cover as the board should load it.
+    /// </summary>
+    public static string Data(bool running, NowPlaying? now, string art)
     {
         var data = new JsonObject
         {
@@ -35,8 +38,7 @@ internal static class Cards
             data["title"] = now.Title;
             data["artists"] = now.Artists;
             data["album"] = now.Album;
-            // A local file's art is a path on disk, which the board cannot load.
-            data["art"] = now.ArtUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? now.ArtUrl : "";
+            data["art"] = art;
             data["playing"] = now.Playing;
             data["saved"] = now.Saved == true;
             // No running clock: every update redraws the whole card, cover

@@ -29,6 +29,8 @@ internal sealed class WidgetProvider : IWidgetProvider, IDisposable
 
     private readonly object gate = new();
     private readonly object refreshing = new();
+    /// <summary>The song last read, under <see cref="refreshing"/>.</summary>
+    private NowPlaying? shown;
     private readonly Dictionary<string, Widget> widgets = [];
     private readonly ManualResetEvent empty = new(false);
     private readonly Timer timer;
@@ -158,7 +160,9 @@ internal sealed class WidgetProvider : IWidgetProvider, IDisposable
     private void RefreshLocked()
     {
         string? snapshot = SpotifastClient.ReadNowPlaying();
-        NowPlaying? now = snapshot == null ? null : NowPlaying.Parse(snapshot);
+        NowPlaying? now = Steady(snapshot == null ? null : NowPlaying.Parse(snapshot));
+        string art = now == null ? "" : Covers.Get(now.ArtUrl);
+        string data = Cards.Data(snapshot != null, now, art);
         var updates = new List<WidgetUpdateRequestOptions>();
         lock (gate)
         {
@@ -169,7 +173,6 @@ internal sealed class WidgetProvider : IWidgetProvider, IDisposable
                     continue;
                 }
                 string template = Cards.Template(widget.Size);
-                string data = Cards.Data(snapshot != null, now, widget.Size);
                 if (template == widget.Template && data == widget.Data)
                 {
                     continue;
@@ -195,6 +198,26 @@ internal sealed class WidgetProvider : IWidgetProvider, IDisposable
                 // The widget went away between the read and the update.
             }
         }
+    }
+
+    /// <summary>
+    /// Holds what Spotifast has not looked up yet for the same song: a heart
+    /// that turns "unknown" for a moment, or a cover not yet found, would
+    /// otherwise redraw the card twice for nothing.
+    /// </summary>
+    private NowPlaying? Steady(NowPlaying? now)
+    {
+        NowPlaying? before = shown;
+        if (now != null && before != null && now.Title == before.Title && now.Artists == before.Artists && now.Album == before.Album)
+        {
+            now = now with
+            {
+                Saved = now.Saved ?? before.Saved,
+                ArtUrl = now.ArtUrl.Length > 0 ? now.ArtUrl : before.ArtUrl,
+            };
+        }
+        shown = now;
+        return now;
     }
 
     public void Dispose()
