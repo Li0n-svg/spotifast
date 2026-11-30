@@ -24,6 +24,9 @@ if ($unlock.AllowDevelopmentWithoutDevLicense -ne 1) {
 }
 
 $platform = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'ARM64' } else { 'x64' }
+# A pinned widget keeps its program running, which locks the build output.
+Get-Process SpotifastWidget -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -like "$PSScriptRoot\*" } | Stop-Process -Force
 dotnet build -c Release -p:Platform=$platform
 if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
 
@@ -45,9 +48,9 @@ if ($needed) {
     }
 }
 
-# Only now, with a build in hand, take off the copy installed before.
-Get-AppxPackage $name | Remove-AppxPackage
-Add-AppxPackage -Register $manifest.FullName -ForceApplicationShutdown
+# Registering over the installed copy updates it in place, so widgets
+# already pinned on the board stay there.
+Add-AppxPackage -Register $manifest.FullName -ForceApplicationShutdown -ForceUpdateFromAnyVersion
 
 # The board reads its list of widget providers when it starts.
 Get-Process Widgets, WidgetBoard -ErrorAction SilentlyContinue | Stop-Process -Force
