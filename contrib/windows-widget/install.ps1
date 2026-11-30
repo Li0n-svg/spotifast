@@ -12,8 +12,8 @@ $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
 $name = 'Spotifast.Widget'
-Get-AppxPackage $name | Remove-AppxPackage
 if ($Remove) {
+    Get-AppxPackage $name | Remove-AppxPackage
     Write-Host 'Spotifast widget removed.'
     return
 }
@@ -23,12 +23,6 @@ if ($unlock.AllowDevelopmentWithoutDevLicense -ne 1) {
     throw 'Turn on Developer Mode first: Settings > System > For developers > Developer Mode.'
 }
 
-# The widget API comes from the Windows App SDK runtime, which many apps
-# already installed; fetch it when this one is missing.
-if (-not (Get-AppxPackage 'Microsoft.WindowsAppRuntime.1.8')) {
-    winget install --id Microsoft.WindowsAppRuntime.1.8 --exact --accept-package-agreements --accept-source-agreements
-}
-
 $platform = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'ARM64' } else { 'x64' }
 dotnet build -c Release -p:Platform=$platform
 if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
@@ -36,6 +30,23 @@ if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
 $manifest = Get-ChildItem "bin\$platform\Release" -Recurse -Filter AppxManifest.xml |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not $manifest) { throw 'The build made no AppxManifest.xml.' }
+
+# The widget API comes from the Windows App SDK runtime, which many apps
+# already installed. Registration fails on a copy older than the one the
+# build names, so compare against that; winget brings the latest 1.8.
+[xml]$xml = Get-Content $manifest.FullName
+$needed = $xml.Package.Dependencies.PackageDependency |
+    Where-Object Name -like 'Microsoft.WindowsAppRuntime.*' | Select-Object -First 1
+if ($needed) {
+    $runtime = Get-AppxPackage $needed.Name |
+        Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1
+    if (-not $runtime -or [version]$runtime.Version -lt [version]$needed.MinVersion) {
+        winget install --id $needed.Name --exact --accept-package-agreements --accept-source-agreements
+    }
+}
+
+# Only now, with a build in hand, take off the copy installed before.
+Get-AppxPackage $name | Remove-AppxPackage
 Add-AppxPackage -Register $manifest.FullName -ForceApplicationShutdown
 
 # The board reads its list of widget providers when it starts.
