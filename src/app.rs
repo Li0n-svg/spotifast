@@ -1625,6 +1625,13 @@ impl App {
         app
     }
 
+    /// Starts the taskbar strip when the setting asks for it.
+    pub fn start_taskbar_strip(&self) {
+        if self.settings.taskbar_strip {
+            crate::taskbar_strip::set(true);
+        }
+    }
+
     /// Watches the queue control clients fill and keeps the snapshots they
     /// read -- now playing, and the device list -- fresh.
     pub fn set_remote_control(&mut self, guard: &crate::single_instance::Guard) {
@@ -14299,6 +14306,13 @@ impl App {
                     }
                 }
             }
+            Action::SetTaskbarStrip(on) => {
+                if self.settings.taskbar_strip != on {
+                    self.settings.taskbar_strip = on;
+                    self.mark_settings_dirty();
+                    crate::taskbar_strip::set(on);
+                }
+            }
             Action::SetWinampTaskbar(visible) => {
                 if self.settings.winamp_show_taskbar != visible {
                     self.settings.winamp_show_taskbar = visible;
@@ -14540,6 +14554,9 @@ impl App {
             }
             Action::Quit => {
                 self.quit_requested = true;
+                if self.settings.taskbar_strip {
+                    crate::taskbar_strip::set(false);
+                }
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }

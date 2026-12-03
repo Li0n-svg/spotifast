@@ -1,0 +1,50 @@
+name: Taskbar strip build
+
+# Builds Spotifast for Windows x64 with the taskbar strip beside it, and
+# attaches the zip to the taskbar-strip-build prerelease.
+on:
+  push:
+    branches: [taskbar-strip]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CMAKE_GENERATOR: Ninja
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - run: rustup target add x86_64-pc-windows-msvc
+      - run: vcpkg install glew:x64-windows-static
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - run: cargo build --release --target x86_64-pc-windows-msvc
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet publish contrib/windows-taskbar -c Release -o dist/strip
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist/pkg | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/spotifast.exe dist/pkg/
+          Copy-Item dist/strip/* dist/pkg/ -Exclude *.pdb
+          Compress-Archive dist/pkg/* dist/spotifast-taskbar-strip-x64.zip
+      - name: Publish prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete taskbar-strip-build --yes --cleanup-tag || true
+          gh release create taskbar-strip-build dist/spotifast-taskbar-strip-x64.zip \
+            --prerelease --target "$GITHUB_SHA" --title "Taskbar strip build" \
+            --notes "Spotifast with the taskbar strip, built from $GITHUB_SHA."
