@@ -119,6 +119,10 @@ harfrust = "0.12"
 # URLs: Spotify's CDN sometimes serves the same cover as WebP, and without
 # this every size of it fails to decode and the placeholder is drawn.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp", "webp", "gif"] }
+# Scales covers to the pixels they are drawn at (src/images.rs) with the
+# same Lanczos filter as the image crate, through SIMD on x86 and ARM:
+# about ten times faster, so a page of covers fills in sooner.
+fast_image_resize = { version = "6", default-features = false, features = ["image"] }
 # Inflating the zip a Winamp skin comes as (src/skin/zip.rs). Already
 # compiled for reqwest's gzip support, so this adds no code to the build.
 flate2 = "1"
