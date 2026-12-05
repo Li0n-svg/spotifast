@@ -1145,25 +1145,16 @@ fn decode(bytes: &[u8]) -> Result<image::DynamicImage, String> {
 /// logo stays sharp instead of breaking up. Artwork already that small or
 /// smaller is left as it is rather than enlarged.
 ///
-/// A large reduction first averages the artwork down to twice the size
-/// wanted, which is cheap: Lanczos then weighs a few source pixels for each
-/// pixel rather than dozens, for the same picture.
+/// fast_image_resize runs the filter with SIMD, about ten times faster than
+/// the image crate's own Lanczos, so even a large reduction weighs every
+/// source pixel without averaging the artwork down first.
 fn scaled(image: image::DynamicImage, pixels: u32) -> egui::ColorImage {
     let longer = image.width().max(image.height());
     let image = if longer > pixels {
         let scale = pixels as f32 / longer as f32;
         let width = ((image.width() as f32 * scale).round() as u32).max(1);
         let height = ((image.height() as f32 * scale).round() as u32).max(1);
-        let image = if longer > pixels * 2 {
-            image.thumbnail(width * 2, height * 2)
-        } else {
-            image
-        };
-        // Through DynamicImage, whose resize is compiled in the image crate
-        // and so optimised even in a development build of this one.
-        image
-            .resize_exact(width, height, image::imageops::FilterType::Lanczos3)
-            .to_rgba8()
+        lanczos(image, width, height)
     } else {
         image.to_rgba8()
     };
@@ -1171,6 +1162,26 @@ fn scaled(image: image::DynamicImage, pixels: u32) -> egui::ColorImage {
         [image.width() as usize, image.height() as usize],
         image.as_raw(),
     )
+}
+
+/// `image` resized to exactly `width` by `height` with a Lanczos3 filter.
+/// Covers decode as RGB, or RGBA with transparency, and scale as they are;
+/// anything else (grey, 16-bit) becomes RGBA first. Should the resizer
+/// refuse, the image crate's own Lanczos makes the same picture, slower.
+fn lanczos(image: image::DynamicImage, width: u32, height: u32) -> image::RgbaImage {
+    use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
+    let image = match image {
+        image::DynamicImage::ImageRgb8(_) | image::DynamicImage::ImageRgba8(_) => image,
+        other => other.to_rgba8().into(),
+    };
+    let mut resized = image::DynamicImage::new(width, height, image.color());
+    let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
+    match Resizer::new().resize(&image, &mut resized, &options) {
+        Ok(()) => resized.to_rgba8(),
+        Err(_) => image
+            .resize_exact(width, height, image::imageops::FilterType::Lanczos3)
+            .to_rgba8(),
+    }
 }
 
 /// How many covers are scaled at once. Each takes a core while it lasts. A
@@ -2618,11 +2629,23 @@ mod tests {
         assert_eq!(same.size, [300, 150]);
     }
 
-    /// Averaging a large cover down before the Lanczos filter changes the
-    /// picture by less than a level or two, on artwork full of fine lines
+    /// Grey artwork, and artwork with transparency, scale to the size
+    /// asked for in RGBA, with a fully transparent cover staying so.
+    #[test]
+    fn grey_and_transparent_covers_scale_too() {
+        let grey = image::GrayImage::from_fn(300, 300, |x, _| image::Luma([(x % 256) as u8]));
+        assert_eq!(scaled(grey.into(), 96).size, [96, 96]);
+        let clear = image::RgbaImage::from_pixel(300, 200, image::Rgba([255, 0, 0, 0]));
+        let small = scaled(clear.into(), 96);
+        assert_eq!(small.size, [96, 64]);
+        assert!(small.pixels.iter().all(|pixel| pixel.a() == 0));
+    }
+
+    /// The SIMD Lanczos filter makes the picture the image crate's own
+    /// Lanczos makes, to within a level or two, on artwork full of fine lines
     /// and edges, and the copy is the size asked for.
     #[test]
-    fn a_large_reduction_averages_first_for_the_same_picture() {
+    fn a_large_reduction_matches_the_image_crates_lanczos() {
         let artwork = image::RgbImage::from_fn(640, 480, |x, y| {
             let line = ((x + 2 * y) / 3) % 7 < 2;
             let edge = x > 320 && y < 200;
@@ -2633,21 +2656,19 @@ mod tests {
                 (false, false) => image::Rgb([shade, 60, 90]),
             }
         });
-        let averaged = scaled(artwork.clone().into(), 64);
-        assert_eq!(averaged.size, [64, 48]);
+        let fast = scaled(artwork.clone().into(), 64);
+        assert_eq!(fast.size, [64, 48]);
         let direct = image::DynamicImage::from(artwork)
             .resize_exact(64, 48, image::imageops::FilterType::Lanczos3)
             .to_rgba8();
-        let difference: f64 = averaged
+        let difference: f64 = fast
             .pixels
             .iter()
             .zip(direct.pixels())
-            .map(|(averaged, direct)| {
-                let averaged = averaged.to_srgba_unmultiplied();
+            .map(|(fast, direct)| {
+                let fast = fast.to_srgba_unmultiplied();
                 (0..3)
-                    .map(|channel| {
-                        (f64::from(averaged[channel]) - f64::from(direct[channel])).abs()
-                    })
+                    .map(|channel| (f64::from(fast[channel]) - f64::from(direct[channel])).abs())
                     .sum::<f64>()
             })
             .sum::<f64>()
