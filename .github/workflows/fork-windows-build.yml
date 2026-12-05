@@ -1,0 +1,63 @@
+name: Fork Windows build
+
+# Builds this fork's Spotifast for Windows x64 every time main changes, and
+# publishes it as the "fork-latest" prerelease so installing is a download.
+# The zip holds spotifast.exe and, once contrib/windows-taskbar is on main,
+# the taskbar strip beside it. Not part of upstream Spotifast.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-windows-build
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CMAKE_GENERATOR: Ninja
+
+jobs:
+  windows:
+    if: github.repository != 'crmne/spotifast'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - run: rustup target add x86_64-pc-windows-msvc
+      # libprojectM reads OpenGL through GLEW, as in release.yml.
+      - run: vcpkg install glew:x64-windows-static
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - run: cargo build --release --target x86_64-pc-windows-msvc
+      - uses: actions/setup-dotnet@v5
+        if: hashFiles('contrib/windows-taskbar/SpotifastTaskbar.csproj') != ''
+        with:
+          dotnet-version: 10.0.x
+      - if: hashFiles('contrib/windows-taskbar/SpotifastTaskbar.csproj') != ''
+        run: dotnet publish contrib/windows-taskbar -c Release -o dist/strip
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist/pkg | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/spotifast.exe dist/pkg/
+          if (Test-Path dist/strip) { Copy-Item dist/strip/* dist/pkg/ -Exclude *.pdb }
+          Copy-Item README.md, LICENSE dist/pkg/
+          Compress-Archive dist/pkg/* dist/spotifast-fork-windows-x64.zip
+      - name: Publish prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          short="${GITHUB_SHA::7}"
+          gh release delete fork-latest --yes --cleanup-tag || true
+          gh release create fork-latest dist/spotifast-fork-windows-x64.zip \
+            --prerelease --target "$GITHUB_SHA" \
+            --title "Fork build ($short)" \
+            --notes "Spotifast for Windows x64 with this fork's changes, built from $GITHUB_SHA. Quit Spotifast, unzip over your current copy, and start it again."
