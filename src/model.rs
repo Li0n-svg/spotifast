@@ -1443,6 +1443,8 @@ pub enum Action {
     SetWinampTaskbar(bool),
     /// Windows: draw Spotifast's own title bar instead of the standard one.
     SetCustomTitlebar(bool),
+    /// Windows: start or close the now-playing strip on the taskbar.
+    SetTaskbarStrip(bool),
     OpenSkinsFolder,
     /// Pick the folder a playlist's local files play from.
     ChooseLocalFilesFolder,
