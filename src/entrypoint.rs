@@ -555,6 +555,7 @@ pub(crate) fn run() -> eframe::Result<()> {
     if guarded {
         app.remember_newest_run();
         app.enable_desktop_themes();
+        app.start_taskbar_strip();
     }
     #[cfg(feature = "demo")]
     let load_themes = guarded || cli.demo_data.is_some();
