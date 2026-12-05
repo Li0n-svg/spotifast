@@ -1202,6 +1202,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let middle_click = gettext(locale, "Middle-click autoscroll");
     let custom_titlebar = gettext(locale, "Custom title bar");
     let show_custom_titlebar = cfg!(target_os = "linux") || app.windows_controls_visible();
+    let taskbar_strip = gettext(locale, "Now playing on the taskbar");
+    let show_taskbar_strip = crate::taskbar_strip::available();
     let player_bar_vis = gettext(locale, "Player bar visualizer");
     let player_bar_vis_click = gettext(locale, "Click player bar to change visualizer");
     // Follow system's own light and dark palettes. Omarchy's palette already
@@ -1319,6 +1321,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ),
         pair_row(fastframe_theme::Base::Light),
         pair_row(fastframe_theme::Base::Dark),
+        RowText::new(
+            taskbar_strip.clone(),
+            gettext(
+                locale,
+                "Show the song's cover, title and controls where the Widgets button sits on the taskbar.",
+            ),
+        )
+        .when(show_taskbar_strip),
     ];
     for index in [8, 9, 10] {
         appearance_rows[index].available &= visualizers;
@@ -1652,6 +1662,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         let mut custom = app.settings.custom_titlebar;
                         if widgets::switch(ui, &palette, &custom_titlebar, &mut custom).changed() {
                             app.actions.push(Action::SetCustomTitlebar(custom));
+                        }
+                    },
+                );
+            }
+            if show_taskbar_strip {
+                filtered_row(
+                    ui,
+                    &palette,
+                    &needle,
+                    &appearance,
+                    &appearance_rows[13],
+                    |ui| {
+                        let mut on = app.settings.taskbar_strip;
+                        if widgets::switch(ui, &palette, &taskbar_strip, &mut on).changed() {
+                            app.actions.push(Action::SetTaskbarStrip(on));
                         }
                     },
                 );
