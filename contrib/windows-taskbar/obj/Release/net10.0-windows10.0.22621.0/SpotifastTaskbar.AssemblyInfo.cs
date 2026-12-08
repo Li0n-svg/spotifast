@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("SpotifastTaskbar")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+c842fc7fddd4b265061cca02704a517c45926326")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+b287cda5a6e4fba16c92a3b60e937b3dc653bbb4")]
 [assembly: System.Reflection.AssemblyProductAttribute("SpotifastTaskbar")]
 [assembly: System.Reflection.AssemblyTitleAttribute("SpotifastTaskbar")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

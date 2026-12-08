@@ -14,3 +14,8 @@ C:\Users\User\Documents\ClaudeProjects\Spotifast-Li0n\spotifast\contrib\windows-
 C:\Users\User\Documents\ClaudeProjects\Spotifast-Li0n\spotifast\contrib\windows-taskbar\obj\Release\net10.0-windows10.0.22621.0\SpotifastTaskbar.pdb
 C:\Users\User\Documents\ClaudeProjects\Spotifast-Li0n\spotifast\contrib\windows-taskbar\obj\Release\net10.0-windows10.0.22621.0\SpotifastTaskbar.genruntimeconfig.cache
 C:\Users\User\Documents\ClaudeProjects\Spotifast-Li0n\spotifast\contrib\windows-taskbar\obj\Release\net10.0-windows10.0.22621.0\ref\SpotifastTaskbar.dll
+C:\Users\User\AppData\Local\Temp\claude\86e50fdd35e32249\6562ac9a-5891-49d7-bae8-aaf93b5249fa\scratchpad\strip2\SpotifastTaskbar.exe
+C:\Users\User\AppData\Local\Temp\claude\86e50fdd35e32249\6562ac9a-5891-49d7-bae8-aaf93b5249fa\scratchpad\strip2\SpotifastTaskbar.deps.json
+C:\Users\User\AppData\Local\Temp\claude\86e50fdd35e32249\6562ac9a-5891-49d7-bae8-aaf93b5249fa\scratchpad\strip2\SpotifastTaskbar.runtimeconfig.json
+C:\Users\User\AppData\Local\Temp\claude\86e50fdd35e32249\6562ac9a-5891-49d7-bae8-aaf93b5249fa\scratchpad\strip2\SpotifastTaskbar.dll
+C:\Users\User\AppData\Local\Temp\claude\86e50fdd35e32249\6562ac9a-5891-49d7-bae8-aaf93b5249fa\scratchpad\strip2\SpotifastTaskbar.pdb

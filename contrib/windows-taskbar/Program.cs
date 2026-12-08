@@ -46,7 +46,7 @@ sealed class Host : Form
         media = new Media(this);
         media.Changed += () => strip?.Render();
         tick.Tick += (_, _) => Track();
-        Load += async (_, _) => { Track(); tick.Start(); await media.Start(); };
+        Load += async (_, _) => { MoveRunValue(); Track(); tick.Start(); await media.Start(); };
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -155,18 +155,43 @@ sealed class Host : Form
         try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true }); } catch (Exception) { }
     }
 
+    // A shortcut in the Startup folder rather than a Run value: Windows skipped
+    // this program's Run value at sign-in.
+    static string StartupLink => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "Spotifast taskbar.lnk");
+
+    static void MakeStartupLink()
+    {
+        var shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+        dynamic link = ((dynamic)shell).CreateShortcut(StartupLink);
+        link.TargetPath = Environment.ProcessPath;
+        link.WorkingDirectory = AppContext.BaseDirectory;
+        link.Description = "Spotifast now playing on the taskbar";
+        link.Save();
+    }
+
+    /// Moves a Run value left by an older version to the Startup folder.
+    static void MoveRunValue()
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(RunKey, true);
+            if (k?.GetValue("SpotifastTaskbar") == null) return;
+            if (!File.Exists(StartupLink)) MakeStartupLink();
+            k.DeleteValue("SpotifastTaskbar", false);
+        }
+        catch (Exception) { }
+    }
+
     public void ShowMenu()
     {
         var m = new ContextMenuStrip();
         m.Items.Add("Open Spotifast", null, (_, _) => Open());
-        bool on;
-        using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) on = k?.GetValue("SpotifastTaskbar") != null;
+        bool on = File.Exists(StartupLink);
         var start = new ToolStripMenuItem("Start with Windows") { Checked = on };
         start.Click += (_, _) =>
         {
-            using var k = Registry.CurrentUser.CreateSubKey(RunKey);
-            if (on) k.DeleteValue("SpotifastTaskbar", false);
-            else k.SetValue("SpotifastTaskbar", "\"" + Environment.ProcessPath + "\"");
+            try { if (on) File.Delete(StartupLink); else MakeStartupLink(); }
+            catch (Exception e) { MessageBox.Show("Could not change Start with Windows: " + e.Message, "Spotifast taskbar"); }
         };
         m.Items.Add(start);
         m.Items.Add(new ToolStripSeparator());
