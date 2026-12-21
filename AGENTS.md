@@ -41,7 +41,7 @@ These instructions add implementation constraints for coding agents.
   fork or source (see Pull requests below):
   `.github/scripts/check-dependency-sources.py` fails CI on one.
 - egui and winit come from forks shared with ZapFast, RekordFlash and TonePush
-  (crmne/egui apps-0.36.2, crmne/winit apps-0.30); move all their crates to a
+  (crmne/egui apps-0.38, crmne/winit apps-0.30); move all their crates to a
   new revision together. On Wayland, eframe from that fork paces frames by
   the compositor's frame callbacks instead of a vsync swap, so a hidden window
   cannot freeze the app (#266). Do not add a vsync decision of our own.
@@ -231,7 +231,8 @@ A release is not the tag alone. Do these in order:
    notes, screenshot and download links. Never publish generated placeholder notes.
 3. A prerelease stops here. Keep the stable version current on the website,
    Homebrew, and AUR. The prerelease remains available from GitHub's releases
-   page.
+   page, and its DEB, RPM and Arch packages from the beta channel of the
+   repositories at pkgs.plenty.is (`PACKAGING.md`, "Prereleases").
 4. For a stable release, the release workflow deploys the website once the
    GitHub release is published: the site at `/` is built from the newest
    tag, whose docs now name the new version, so the download page never
