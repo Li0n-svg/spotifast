@@ -167,6 +167,8 @@ pub enum Update {
     /// Soloist logged its first Connect cluster message: it has registered
     /// with Spotify, so the device list can name it now.
     Registered,
+    /// The key could not be saved. It still serves until Spotifast quits.
+    KeyNotKept,
 }
 pub type Notify = Arc<dyn Fn(Update) + Send + Sync>;
 
@@ -220,7 +222,7 @@ impl Drop for Handle {
     }
 }
 
-fn account_dir(dirs: &AppDirs, account: &str) -> PathBuf {
+pub(crate) fn account_dir(dirs: &AppDirs, account: &str) -> PathBuf {
     dirs.state
         .join("soloist")
         .join("accounts")
@@ -239,6 +241,10 @@ pub struct Config {
     pub dirs: AppDirs,
     pub account: String,
     pub key: Option<String>,
+    /// A key entered earlier in this session, used when the store holds none
+    /// or cannot be read: a key the store refused still works until
+    /// Spotifast quits (#1473).
+    pub session_key: Option<String>,
     pub lease: Lease,
     pub http: Http,
     pub notify: Notify,
@@ -247,11 +253,32 @@ pub struct Config {
     pub prefs: quality::Prefs,
 }
 
+/// The key to start with when none was just entered: the stored one for this
+/// account, else one entered earlier this session. A store that cannot be
+/// reached asks for the key rather than failing (#1473); only a locked or
+/// broken store is an error.
+fn stored_or_session_key(
+    loaded: std::result::Result<crate::credentials::Loaded, crate::credentials::Error>,
+    session: Option<Key>,
+    account: &str,
+) -> std::result::Result<Option<Key>, crate::credentials::Error> {
+    use crate::credentials::Error;
+    match loaded {
+        Ok(loaded) => match loaded.grant {
+            Some(Grant::Soloist(key)) if key.account == account => Ok(Some(key)),
+            _ => Ok(session),
+        },
+        Err(Error::Unavailable | Error::Timeout) => Ok(session),
+        Err(error) => session.map(Some).ok_or(error),
+    }
+}
+
 async fn run(args: Config, client: Client, mut stopped: watch::Receiver<bool>) -> Result<()> {
     let Config {
         dirs,
         account,
         key,
+        session_key,
         lease,
         http,
         notify,
@@ -269,19 +296,39 @@ async fn run(args: Config, client: Client, mut stopped: watch::Receiver<bool>) -
                     value: value.trim().into(),
                 };
                 ensure!(key.valid(), Failure::InvalidKey);
-                lease
-                    .save(Grant::Soloist(key.clone()))
-                    .await
-                    .context(Failure::KeyStore)?;
+                match lease.save(Grant::Soloist(key.clone())).await {
+                    Ok(()) => {}
+                    // A newer sign-in replaced this one while it saved.
+                    Err(error @ crate::credentials::Error::Stale) => {
+                        return Err(anyhow::Error::new(error).context(Failure::KeyStore));
+                    }
+                    // A store that cannot keep the key, such as a Flatpak
+                    // with no Secret portal backend, must not stop a valid
+                    // key from playing: use it for this session, as a
+                    // sign-in is, and say why it will be asked for again.
+                    Err(error) => {
+                        log::warn!("the Soloist key could not be saved: {error:?}");
+                        notify(Update::KeyNotKept);
+                    }
+                }
                 key
             }
-            None => match lease.load().await.context(Failure::KeyStore)?.grant {
-                Some(Grant::Soloist(key)) if key.account == account => key,
-                _ => {
-                    notify(Update::Status(Status::NeedsKey));
-                    return Ok(None);
+            None => {
+                let session = session_key
+                    .map(|value| Key {
+                        account: account.clone(),
+                        value,
+                    })
+                    .filter(Key::valid);
+                match stored_or_session_key(lease.load().await, session, &account) {
+                    Ok(Some(key)) => key,
+                    Ok(None) => {
+                        notify(Update::Status(Status::NeedsKey));
+                        return Ok(None);
+                    }
+                    Err(error) => return Err(anyhow::Error::new(error).context(Failure::KeyStore)),
                 }
-            },
+            }
         };
         let root = dirs.state.join("soloist").join("builds");
         let data = account_dir(&dirs, &account);
@@ -567,9 +614,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     let mut command = tokio::process::Command::new(build.path(root));
     #[cfg(target_os = "linux")]
     if let Some(bridge) = &bridge {
-        command.args(["--pipewire-device", &bridge.name]);
-        let props = std::env::var("PIPEWIRE_PROPS").unwrap_or_default();
-        command.env("PIPEWIRE_PROPS", audio::child_props(&props));
+        play_into(&mut command, &bridge.name);
     }
     #[cfg(target_os = "linux")]
     if server.hides_from_child() {
@@ -888,6 +933,18 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     result
 }
 
+/// Points Soloist's stream at the private `sink`, whether it plays through
+/// PipeWire itself or through pipewire-pulse.
+#[cfg(target_os = "linux")]
+fn play_into(command: &mut tokio::process::Command, sink: &str) {
+    let set = |name| std::env::var(name).unwrap_or_default();
+    command
+        .args(["--pipewire-device", sink])
+        .env("PIPEWIRE_PROPS", audio::child_props(&set("PIPEWIRE_PROPS")))
+        .env("PULSE_SINK", sink)
+        .env("PULSE_PROP", audio::pulse_props(&set("PULSE_PROP")));
+}
+
 /// Says so if the realtime limit may be what ended Soloist: one of its audio
 /// threads ran 200 ms without sleeping, and the kernel stopped it.
 fn note_limit(exit: &std::process::ExitStatus) {
@@ -938,8 +995,9 @@ mod exit_guard {
 }
 
 /// Soloist's own account of why it stopped goes to a file beside its data.
-/// Each start replaces the file, and a long run stops at `OUTPUT_LIMIT`, so
-/// what led to an early exit is what stays.
+/// Each start replaces the file, keeping the run before it beside it: people
+/// restart before they report. A long run stops at `OUTPUT_LIMIT`, so what
+/// led to an early exit is what stays.
 async fn keep_output(
     path: &std::path::Path,
     redaction: redact::Redaction,
@@ -947,6 +1005,7 @@ async fn keep_output(
     listening: &Arc<tokio::sync::Notify>,
     outputs: Vec<Output>,
 ) {
+    let _ = tokio::fs::rename(path, path.with_extension("previous.log")).await;
     let Ok(file) = tokio::fs::File::create(path).await else {
         return;
     };
@@ -1152,6 +1211,103 @@ fn exited(system: &mut sysinfo::System, pid: sysinfo::Pid) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Soloist on libpulse reads neither `--pipewire-device` nor
+    /// `PIPEWIRE_PROPS`, and played past the equalizer (#1347).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn soloist_is_sent_to_the_private_sink_through_pulse_too() {
+        let mut command = tokio::process::Command::new("soloist");
+        let env = |command: &tokio::process::Command, name: &str| {
+            command
+                .as_std()
+                .get_envs()
+                .find(|(key, _)| *key == name)
+                .and_then(|(_, value)| value?.to_str().map(str::to_owned))
+        };
+        assert_eq!(env(&command, "PULSE_SINK"), None, "no route, no sink");
+        play_into(&mut command, "spotifast.soloist.1234");
+        let args: Vec<_> = command.as_std().get_args().collect();
+        assert_eq!(args, ["--pipewire-device", "spotifast.soloist.1234"]);
+        assert_eq!(
+            env(&command, "PULSE_SINK").as_deref(),
+            Some("spotifast.soloist.1234")
+        );
+        for name in ["PIPEWIRE_PROPS", "PULSE_PROP"] {
+            let props = env(&command, name).expect(name).replace(' ', "");
+            assert!(props.contains("channelmix.lock-volumes=true"), "{props}");
+        }
+        assert_eq!(
+            audio::pulse_props("media.role=Music"),
+            format!("media.role=Music {}", audio::pulse_props("")),
+            "the user's own come first, so ours win"
+        );
+    }
+
+    fn key(account: &str, value: &str) -> Key {
+        Key {
+            account: account.into(),
+            value: value.into(),
+        }
+    }
+
+    fn stored(
+        grant: Option<Grant>,
+    ) -> std::result::Result<crate::credentials::Loaded, crate::credentials::Error> {
+        Ok(crate::credentials::Loaded {
+            grant,
+            warning: None,
+        })
+    }
+
+    /// A store that cannot be reached, such as a Flatpak with no Secret
+    /// portal backend, asks for the key, or uses the one entered this
+    /// session, instead of failing (#1473).
+    #[test]
+    fn an_unreachable_store_falls_back_to_the_session_key_or_asks() {
+        use crate::credentials::Error;
+        let session = Some(key("me", "session-key"));
+        for error in [Error::Unavailable, Error::Timeout] {
+            assert!(matches!(
+                stored_or_session_key(Err(error), session.clone(), "me"),
+                Ok(Some(found)) if found.value == "session-key"
+            ));
+            assert!(matches!(
+                stored_or_session_key(Err(error), None, "me"),
+                Ok(None)
+            ));
+        }
+        // A locked store still says so when there is no key to fall back on.
+        assert!(matches!(
+            stored_or_session_key(Err(Error::Locked), None, "me"),
+            Err(Error::Locked)
+        ));
+        assert!(matches!(
+            stored_or_session_key(Err(Error::Locked), session, "me"),
+            Ok(Some(found)) if found.value == "session-key"
+        ));
+    }
+
+    #[test]
+    fn the_stored_key_wins_and_another_account_s_is_not_used() {
+        let session = Some(key("me", "session-key"));
+        assert!(matches!(
+            stored_or_session_key(stored(Some(Grant::Soloist(key("me", "saved-key")))), session.clone(), "me"),
+            Ok(Some(found)) if found.value == "saved-key"
+        ));
+        assert!(matches!(
+            stored_or_session_key(stored(Some(Grant::Soloist(key("other", "saved-key")))), session.clone(), "me"),
+            Ok(Some(found)) if found.value == "session-key"
+        ));
+        assert!(matches!(
+            stored_or_session_key(stored(None), session, "me"),
+            Ok(Some(_))
+        ));
+        assert!(matches!(
+            stored_or_session_key(stored(None), None, "me"),
+            Ok(None)
+        ));
+    }
     #[tokio::test]
     async fn soloist_output_is_redacted_and_its_signals_reported() {
         use tokio::io::AsyncWriteExt;
@@ -1531,6 +1687,7 @@ mod tests {
             dirs,
             account: "native-smoke-test".into(),
             key: Some(value),
+            session_key: None,
             lease: store.lease(crate::credentials::Slot::Soloist),
             http: Http::default(),
             notify: Arc::new(move |event| {

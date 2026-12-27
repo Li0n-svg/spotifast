@@ -195,6 +195,21 @@ impl ArtLoader {
         )
     }
 
+    /// Whether artwork has finished loading or failed to, or is not art
+    /// this loader fetches, so covers further down the list may be asked for.
+    pub fn is_settled(&self, url: &str) -> bool {
+        !is_art(url)
+            || self.is_coverless(url)
+            || matches!(
+                self.inner
+                    .entries
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .get(url),
+                Some(Entry::Ready { .. } | Entry::Failed(_))
+            )
+    }
+
     /// Marks artwork as visible so size-based eviction keeps it stable.
     pub fn touch(&self, url: &str) {
         if let Some(Entry::Ready { last_used, .. }) = self
@@ -957,7 +972,7 @@ impl LyricsBackdrop {
                 Ok(Ok(image)) => {
                     self.opaque = image
                         .as_ref()
-                        .is_some_and(|image| image.pixels.iter().all(|pixel| pixel.a() == 255));
+                        .is_some_and(|image| image.pixels().iter().all(|pixel| pixel.a() == 255));
                     self.texture = image.map(|image| {
                         ctx.load_texture("lyrics-backdrop", image, egui::TextureOptions::LINEAR)
                     });
@@ -1375,7 +1390,7 @@ impl ImageLoader for CoverScaler {
             .map(|slot| match slot {
                 Slot::Ready {
                     result: Ok(image), ..
-                } => image.pixels.len() * 4,
+                } => image.pixels().len() * 4,
                 _ => 0,
             })
             .sum()
@@ -1454,7 +1469,7 @@ mod tests {
 
     fn artwork_test_loader(runtime: &tokio::runtime::Runtime, dir: PathBuf) -> ArtLoader {
         ArtLoader::new(
-            reqwest::Client::builder()
+            crate::http::plain_builder()
                 .no_proxy()
                 .timeout(Duration::from_secs(10))
                 .build()
@@ -1868,7 +1883,7 @@ mod tests {
                         "softening must not restart the byte loader"
                     );
                     if let Some(texture) = texture {
-                        assert_eq!(texture.size(), [256, 256]);
+                        assert_eq!(texture.resolution(), [256, 256]);
                         break;
                     }
                     tokio::time::sleep(Duration::from_millis(1)).await;
@@ -1979,14 +1994,14 @@ mod tests {
         let mut bytes = std::io::Cursor::new(Vec::new());
         image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
         let background = blurred_background(bytes.get_ref(), LYRICS_BLUR).expect("valid artwork");
-        assert_eq!(background.size, [256, 128]);
-        let center = background.pixels[64 * 256 + 128];
+        assert_eq!(background.resolution(), [256, 128]);
+        let center = background.pixels()[64 * 256 + 128];
         assert!(
             center.r() > 40 && center.b() > 40,
             "the edge must be blurred: {center:?}"
         );
         assert!(
-            background.pixels[0].r() > 240,
+            background.pixels()[0].r() > 240,
             "the cover's colors remain recognizable"
         );
         assert!(blurred_background(b"broken artwork", LYRICS_BLUR).is_none());
@@ -2004,7 +2019,7 @@ mod tests {
             .build()
             .expect("a runtime to hand the loader");
         let loader = ArtLoader::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             runtime.handle().clone(),
             dir.clone(),
         );
@@ -2252,6 +2267,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Covers further down a list wait for those on screen to settle:
+    /// arrived or failed, never still on their way.
+    #[test]
+    fn artwork_is_settled_once_it_arrives_or_fails() {
+        let dir = std::env::temp_dir().join(format!("spotifast-settled-{}", std::process::id()));
+        let runtime = artwork_test_runtime();
+        let loader = artwork_test_loader(&runtime, dir.clone());
+        let ctx = egui::Context::default();
+        let url = "https://i.scdn.co/image/on-screen";
+        assert!(!loader.is_settled(url), "never asked for");
+        assert!(loader.prefetch(&ctx, url));
+        assert!(!loader.is_settled(url), "still on its way");
+        let entry = |state| {
+            loader
+                .inner
+                .entries
+                .lock()
+                .expect("the entries")
+                .insert(url.to_string(), state);
+        };
+        entry(Entry::Failed("gone".into()));
+        assert!(loader.is_settled(url), "failed");
+        entry(Entry::Ready {
+            bytes: None,
+            last_used: Instant::now(),
+            retained: 0,
+        });
+        assert!(loader.is_settled(url), "arrived");
+        assert!(
+            loader.is_settled("file:///tmp/cover.jpg"),
+            "not art this loader fetches"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn prefetching_starts_one_download_and_not_another() {
         let dir = std::env::temp_dir().join(format!("spotifast-prefetch-{}", std::process::id()));
@@ -2260,7 +2310,7 @@ mod tests {
             .build()
             .expect("a runtime to hand the loader");
         let loader = ArtLoader::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             runtime.handle().clone(),
             dir.clone(),
         );
@@ -2529,7 +2579,7 @@ mod tests {
             .build()
             .expect("a runtime for eviction");
         let loader = ArtLoader::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             runtime.handle().clone(),
             dir.clone(),
         );
@@ -2620,13 +2670,13 @@ mod tests {
             }
         });
         let small = scaled(stripes.clone().into(), 60);
-        assert_eq!(small.size, [60, 30]);
+        assert_eq!(small.resolution(), [60, 30]);
         // Five stripes to a pixel average out to grey rather than landing on
         // whichever stripe a plain sample would hit.
-        let [r, _, _, _] = small.pixels[15 * 60 + 30].to_srgba_unmultiplied();
+        let [r, _, _, _] = small.pixels()[15 * 60 + 30].to_srgba_unmultiplied();
         assert!((100..=160).contains(&r), "{r}");
         let same = scaled(stripes.into(), 640);
-        assert_eq!(same.size, [300, 150]);
+        assert_eq!(same.resolution(), [300, 150]);
     }
 
     /// Grey artwork, and artwork with transparency, scale to the size
@@ -2634,11 +2684,11 @@ mod tests {
     #[test]
     fn grey_and_transparent_covers_scale_too() {
         let grey = image::GrayImage::from_fn(300, 300, |x, _| image::Luma([(x % 256) as u8]));
-        assert_eq!(scaled(grey.into(), 96).size, [96, 96]);
+        assert_eq!(scaled(grey.into(), 96).resolution(), [96, 96]);
         let clear = image::RgbaImage::from_pixel(300, 200, image::Rgba([255, 0, 0, 0]));
         let small = scaled(clear.into(), 96);
-        assert_eq!(small.size, [96, 64]);
-        assert!(small.pixels.iter().all(|pixel| pixel.a() == 0));
+        assert_eq!(small.resolution(), [96, 64]);
+        assert!(small.pixels().iter().all(|pixel| pixel.a() == 0));
     }
 
     /// The SIMD Lanczos filter makes the picture the image crate's own
@@ -2657,12 +2707,12 @@ mod tests {
             }
         });
         let fast = scaled(artwork.clone().into(), 64);
-        assert_eq!(fast.size, [64, 48]);
+        assert_eq!(fast.resolution(), [64, 48]);
         let direct = image::DynamicImage::from(artwork)
             .resize_exact(64, 48, image::imageops::FilterType::Lanczos3)
             .to_rgba8();
         let difference: f64 = fast
-            .pixels
+            .pixels()
             .iter()
             .zip(direct.pixels())
             .map(|(fast, direct)| {
@@ -3101,7 +3151,7 @@ mod tests {
                 loop {
                     match scaler.load(&ctx, &uri, SizeHint::default()) {
                         Ok(ImagePoll::Ready { image }) => {
-                            assert_eq!(image.size, [32, 32]);
+                            assert_eq!(image.resolution(), [32, 32]);
                             break;
                         }
                         Ok(ImagePoll::Pending { .. }) => {}
@@ -3136,7 +3186,7 @@ mod tests {
             .build()
             .expect("a runtime for disk reload");
         let loader = ArtLoader::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             runtime.handle().clone(),
             dir.clone(),
         );
