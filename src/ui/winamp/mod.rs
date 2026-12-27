@@ -118,7 +118,7 @@ fn unit(app: &App, ctx: &egui::Context) -> f32 {
     let pixels_per_point = ctx.pixels_per_point();
     let natural = WinampState::scale(&app.settings, pixels_per_point, &app.winamp.skin) as f32
         / pixels_per_point;
-    let id = Id::new(("winamp-unit", ctx.viewport_id()));
+    let id = Id::unique(("winamp-unit", ctx.viewport_id()));
     let (position, now) = ctx.input(|input| {
         let position = input.viewport().outer_rect.map(|rect| rect.min);
         (position, input.time)
@@ -224,7 +224,7 @@ fn fit_window(ctx: &egui::Context, wanted: Vec2) {
     }
     // Retry a rejected size at most once per second; a new one goes at once,
     // or a corner being dragged would move in steps of a second.
-    let asked = Id::new("winamp-fit-asked");
+    let asked = Id::unique("winamp-fit-asked");
     let last: Option<(f64, Vec2)> = ctx.data(|data| data.get_temp(asked));
     let now = ctx.input(|input| input.time);
     if last.is_some_and(|(last, size)| size == wanted && now - last < 1.0) {
@@ -360,7 +360,7 @@ impl View<'_> {
 
     fn interact(&mut self, area: Area, id: &str, sense: Sense) -> Response {
         let rect = self.rect(area);
-        self.ui.interact(rect, Id::new(("winamp", id)), sense)
+        self.ui.interact(rect, Id::unique(("winamp", id)), sense)
     }
 
     /// A button drawn pressed while the pointer holds it down.
@@ -389,7 +389,7 @@ impl View<'_> {
     /// position as a fraction of the thumb's travel.
     fn slider(&mut self, area: Area, id: &str, thumb: u32) -> (Response, SliderEvent) {
         let response = self.interact(area, id, Sense::click_and_drag());
-        let memory = Id::new(("winamp-slider", id));
+        let memory = Id::unique(("winamp-slider", id));
         let dragging = self.ui.data(|data| data.get_temp::<f32>(memory));
         let travel = (area.width - thumb) as f32;
         // egui hands a press near a widget to the closest one, so a click
@@ -397,7 +397,7 @@ impl View<'_> {
         // beside it, clamped to its far left (#804). A slider only moves
         // for a press on its own track.
         let rect = self.rect(area);
-        let grabbed = Id::new(("winamp-slider-grabbed", id));
+        let grabbed = Id::unique(("winamp-slider-grabbed", id));
         if response.drag_started() {
             let on_track = self
                 .ui
@@ -548,7 +548,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
     if vis_moving {
         crate::theme::visualiser_frame(&ctx, app.visualiser_fps());
-    } else if now.is_some() {
+    } else if now.is_some() || app.winamp.marquee_scrolling() {
         ctx.request_repaint_after(Duration::from_millis(220));
     }
 }
@@ -973,6 +973,8 @@ pub(super) fn menu<R>(
     popup.style(style).show(|ui| {
         crate::autoscroll::show(
             ui,
+            // egui's own salt for a scroll area that names none.
+            "scroll_area",
             egui::ScrollArea::vertical().max_height(menu_limit(ui)),
             egui::Vec2b::new(false, true),
             contents,
@@ -1392,37 +1394,58 @@ fn marquee(app: &mut App, view: &mut View, now: Option<&NowPlaying>) {
     }
 }
 
+/// How many of the screen's own pixels `skin_pixels` skin pixels cover at
+/// `unit` points each: the size to draw text for a bar that thin, so it is
+/// drawn there rather than shrunk into it.
+fn screen_pixels(ctx: &egui::Context, skin_pixels: u32, unit: f32) -> u32 {
+    (skin_pixels as f32 * unit * ctx.pixels_per_point()).round() as u32
+}
+
+/// Where a line drawn for a bar's height on the screen sits in the bar: one
+/// texel to a screen pixel, its ink centred top to bottom on a whole pixel.
+/// Gives the points a texel covers and the top of the ink.
+fn ink_placement(ctx: &egui::Context, bar: egui::Rect, ink_height: u32) -> (f32, f32) {
+    let pixels_per_point = ctx.pixels_per_point();
+    let spare = ((bar.height() * pixels_per_point - ink_height as f32) / 2.0).round();
+    (1.0 / pixels_per_point, bar.top() + spare / pixels_per_point)
+}
+
 /// A still line of text drawn from the pixel face, for skin areas whose
-/// bitmap font cannot say it: scaled to the area's height, cut at its
-/// edge, tinted in the playlist's colour.
+/// bitmap font cannot say it: drawn at the area's height on the screen,
+/// cut at its edge, tinted in the playlist's colour.
 fn pixel_line(app: &mut App, view: &mut View, text: &str, area: Area) {
     let ctx = view.ui.ctx().clone();
-    let line = app.winamp.playlist_text.line(&ctx, text);
+    let screen_height = screen_pixels(&ctx, area.height, view.unit);
+    let line = app
+        .winamp
+        .playlist_text
+        .line_for_height(&ctx, text, screen_height);
     let (texture, width, height) = (line.texture.id(), line.width, line.height);
     let (ink_top, ink_height) = (line.ink_top, line.ink_height);
     if width == 0 || ink_height == 0 {
         return;
     }
-    let unit = view.unit;
-    // Scale the ink, not the face's padded line, so the glyphs fill the bar.
-    let scale = (area.height as f32 * unit) / ink_height as f32;
-    let drawn = (width as f32 * scale).min(area.width as f32 * unit);
     let rect = view.rect(area);
+    let (texel, top) = ink_placement(&ctx, rect, ink_height);
+    let drawn = (width as f32 * texel).min(rect.width());
     let colour = view.skin.playlist.normal;
     let tint = Color32::from_rgb(colour[0], colour[1], colour[2]);
-    let image = egui::Rect::from_min_size(rect.min, vec2(drawn, area.height as f32 * unit));
+    let image = egui::Rect::from_min_size(
+        egui::pos2(rect.left(), top),
+        vec2(drawn, ink_height as f32 * texel),
+    );
     let uv = egui::Rect::from_min_max(
         egui::pos2(0.0, ink_top as f32 / height as f32),
         egui::pos2(
-            drawn / (width as f32 * scale),
+            drawn / (width as f32 * texel),
             (ink_top + ink_height) as f32 / height as f32,
         ),
     );
     view.ui.painter().image(texture, image, uv, tint);
 }
 
-/// The marquee drawn from the pixel face: the strip is rendered once,
-/// scaled to the marquee's height, and a window of it shown, wrapping
+/// The marquee drawn from the pixel face: the strip is rendered once at
+/// the marquee's height on the screen, and a window of it shown, wrapping
 /// through the gap the way the character marquee does.
 fn marquee_pixels(app: &mut App, view: &mut View, text: &str, offset: usize) {
     let area = layout::MARQUEE;
@@ -1433,17 +1456,20 @@ fn marquee_pixels(app: &mut App, view: &mut View, text: &str, offset: usize) {
         text.to_string()
     };
     let ctx = view.ui.ctx().clone();
-    let line = app.winamp.playlist_text.line(&ctx, &strip);
+    let screen_height = screen_pixels(&ctx, area.height, view.unit);
+    let line = app
+        .winamp
+        .playlist_text
+        .line_for_height(&ctx, &strip, screen_height);
     let (texture, width, height) = (line.texture.id(), line.width, line.height);
     let (ink_top, ink_height) = (line.ink_top, line.ink_height);
     if width == 0 || ink_height == 0 {
         return;
     }
     let unit = view.unit;
-    // Scale the ink, not the face's padded line, so the glyphs fill the bar.
-    let scale = (area.height as f32 * unit) / ink_height as f32;
-    let strip_width = width as f32 * scale;
     let rect = view.rect(area);
+    let (texel, top) = ink_placement(&ctx, rect, ink_height);
+    let strip_width = width as f32 * texel;
     let painter = view.ui.painter_at(rect.intersect(view.ui.clip_rect()));
     let colour = view.skin.playlist.normal;
     let tint = Color32::from_rgb(colour[0], colour[1], colour[2]);
@@ -1462,8 +1488,8 @@ fn marquee_pixels(app: &mut App, view: &mut View, text: &str, offset: usize) {
             break;
         }
         let image = egui::Rect::from_min_size(
-            egui::pos2(left, rect.top()),
-            vec2(strip_width, area.height as f32 * unit),
+            egui::pos2(left, top),
+            vec2(strip_width, ink_height as f32 * texel),
         );
         painter.image(texture, image, uv, tint);
         if !scrolling {
